@@ -1,9 +1,30 @@
-# small-shell
+<p align="center">
+  <h1 align="center">small-shell</h1>
+  <p align="center"><b>다단 파이프라인 FD 수명 주기와 시스템 콜 및 메모리 할당 실패 복구를 구현한 C 유닉스 셸</b></p>
+  <p align="center">
+    <img src="https://img.shields.io/badge/language-C99-blue?logo=c&logoColor=white" alt="Language">
+    <img src="https://img.shields.io/badge/platform-POSIX-lightgrey" alt="Platform">
+  </p>
+</p>
 
-![Language](https://img.shields.io/badge/language-C99-blue?logo=c&logoColor=white)
-![Platform](https://img.shields.io/badge/platform-POSIX-lightgrey)
+42서울 내부 과제 비공개 규정에 따라 수료 후 자체 명세로 새로 설계해 공개한 C 유닉스 셸 프로젝트입니다. 명령줄을 토큰화, 파싱, 확장한 뒤 리다이렉션, heredoc, 파이프라인, 단락 평가(`&&`, `||`), 서브셸 그룹, builtin과 외부 명령을 실행합니다.
 
-42 `minishell` 과제를 변형한 C 프로젝트입니다. 명령줄을 토큰화·파싱·확장한 뒤 리다이렉션, heredoc, 파이프라인, builtin과 외부 명령을 실행하는 작은 셸입니다.
+## 아키텍처와 핵심 설계
+
+```mermaid
+flowchart LR
+    Parser["Tokenizer &
+Recursive-Descent Parser"] -->|"AST / Pipeline"| Exec["Executor &
+Subshell Fork"]
+    Exec -->|"dup2 & close_pipes"| FD["Pipe FD Lifecycle
+(EOF 보장 / ulimit -n 48 검증)"]
+    Exec -->|"Runtime Calls"| Wrap["shell_* Wrapper
+(-DSMALL_SHELL_TESTING 장애 주입)"]
+```
+
+- **재귀 하강 파서와 서브셸 격리**: `token.c`가 연산자와 따옴표를 분리하고, `parser.c`가 `parse_list`, `parse_pipeline`, `parse_command`로 재귀 하강 문법(괄호 그룹 중첩 깊이 64 제한)을 해석합니다. 괄호 그룹은 포크한 자식 프로세스에서 실행해 `(cd /tmp; export A=1)` 같은 환경 변경이 부모 셸에 남지 않습니다.
+- **다단 파이프라인 FD 누수 방지**: 파이프의 쓰기 끝이 하나라도 열려 있으면 다음 명령이 `EOF`를 받지 못해 멈추므로, 자식은 `dup2` 직후에, 부모는 모든 `fork` 루프를 마친 직후 `waitpid` 진입 전에 미사용 파이프 FD를 모두 닫도록 구현했습니다. `ulimit -n 48` 환경에서 파이프라인을 60회 반복 실행해 FD 누수 여부를 검사합니다.
+- **시스템 콜 및 메모리 할당 실패 복구**: `fork`, `pipe`, `read`, `write` 시스템 콜과 `malloc`, `calloc` 메모리 할당을 `shell_*` 래퍼 단일 경로로 모으고, `-DSMALL_SHELL_TESTING` 환경변수로 N번째 호출을 실패시켜 `Copy-before-free` 환경변수 보존과 `discard_heredoc` 스트림 복구 경로를 검증합니다.
 
 ## 빌드
 
@@ -21,7 +42,7 @@ make re     # 처음부터 다시 빌드
 ./build/bin/small-shell
 ```
 
-인자는 받지 않고 표준 입력에서 한 줄씩 읽습니다. `|`, `<`, `>`, `>>`, `<<`, `&&`, `||`, `;`, 괄호 그룹 `( ... )`, 작은따옴표·큰따옴표, `$NAME`과 `$?` 확장, builtin `echo`, `pwd`, `cd`, `env`, `export`, `unset`, `exit`를 지원합니다.
+인자는 받지 않고 표준 입력에서 한 줄씩 읽습니다. `|`, `<`, `>`, `>>`, `<<`, `&&`, `||`, `;`, 괄호 그룹 `( ... )`, 작은따옴표와 큰따옴표, `$NAME`과 `$?` 확장, builtin `echo`, `pwd`, `cd`, `env`, `export`, `unset`, `exit`를 지원합니다.
 
 ## 문법과 파서
 
